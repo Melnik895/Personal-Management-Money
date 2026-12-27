@@ -73,6 +73,12 @@
                     <option value="SGD">SGD</option>
                 </select>
 
+                <!-- Overspending Alarm Toggle -->
+                <button id="alarmToggleBtn" type="button" class="px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-800 transition inline-flex items-center gap-1.5 shadow-sm" title="Toggle Overspending Alarm Sound">
+                    <span id="alarmToggleIcon">🔔</span>
+                    <span id="alarmToggleText">Alarm: ON</span>
+                </button>
+
                 <!-- Import Excel -->
                 <label for="excelUpload" class="cursor-pointer px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition inline-flex items-center gap-1.5 shadow-sm">
                     <span>📥</span>
@@ -100,6 +106,18 @@
 
         <!-- Toast / Notification Banner -->
         <div id="toastBanner" class="hidden fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-lg text-xs font-semibold text-white bg-slate-900 transition-all duration-300"></div>
+
+        <!-- Overspending Alarm Banner (Hidden by default) -->
+        <div id="overspendBanner" class="hidden rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 flex items-start sm:items-center justify-between gap-3 shadow-sm animate-pulse">
+            <div class="flex items-start sm:items-center gap-2.5">
+                <span class="text-lg">🚨</span>
+                <div>
+                    <div class="text-xs font-extrabold text-rose-800 uppercase tracking-wide">Overspending Alarm!</div>
+                    <p id="overspendBannerText" class="text-xs font-medium text-rose-700 mt-0.5"></p>
+                </div>
+            </div>
+            <button type="button" onclick="dismissOverspendBanner()" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-[11px] font-bold text-rose-800 shrink-0 transition">Dismiss</button>
+        </div>
 
         <!-- Summary KPI Cards -->
         <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -374,6 +392,7 @@
             currency: 'RM',
             selectedCycle: '2026-12',
             activeTab: 'ALL',
+            alarmEnabled: true,
             transactions: [],
             categoryBudgets: {
                 'LOG - FIXED': {
@@ -475,6 +494,88 @@
             }, 3000);
         }
 
+        // Play synthesized warning chime using Web Audio API (no external audio files needed)
+        function playOverspendAlarm() {
+            if (!appState.alarmEnabled) return;
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                const ctx = new AudioCtx();
+                const now = ctx.currentTime;
+
+                [880, 660, 880].forEach((freq, idx) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, now + idx * 0.16);
+                    gain.gain.setValueAtTime(0.18, now + idx * 0.16);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.14);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + idx * 0.16);
+                    osc.stop(now + idx * 0.16 + 0.15);
+                });
+            } catch (err) {
+                console.warn('Audio alarm blocked or unavailable:', err);
+            }
+        }
+
+        function dismissOverspendBanner() {
+            const banner = document.getElementById('overspendBanner');
+            if (banner) banner.classList.add('hidden');
+        }
+
+        function updateAlarmToggleUI() {
+            const btn = document.getElementById('alarmToggleBtn');
+            const icon = document.getElementById('alarmToggleIcon');
+            const text = document.getElementById('alarmToggleText');
+            if (!btn || !icon || !text) return;
+
+            if (appState.alarmEnabled) {
+                icon.textContent = '🔔';
+                text.textContent = 'Alarm: ON';
+                btn.className = 'px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-800 transition inline-flex items-center gap-1.5 shadow-sm';
+            } else {
+                icon.textContent = '🔕';
+                text.textContent = 'Alarm: OFF';
+                btn.className = 'px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-600 transition inline-flex items-center gap-1.5 shadow-sm';
+            }
+        }
+
+        function checkOverspending(logGroup, category) {
+            if (logGroup === 'INCOME' || logGroup === 'LOG - SAVING') return;
+
+            const cycleTxs = appState.transactions.filter(t => getPayCycleKey(t.date) === appState.selectedCycle);
+            const catSpent = cycleTxs
+                .filter(t => t.logGroup === logGroup && t.category === category)
+                .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+            const catBudget = Number((appState.categoryBudgets[logGroup] || {})[category]) || 0;
+
+            const logSpent = cycleTxs
+                .filter(t => t.logGroup === logGroup)
+                .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+            const logBudget = getTotalBudgetForLog(logGroup);
+
+            const warnings = [];
+            if (catBudget > 0 && catSpent > catBudget) {
+                warnings.push(`${category} (${logGroup}) exceeded budget by ${formatMoney(catSpent - catBudget)} (${formatMoney(catSpent)} / ${formatMoney(catBudget)}).`);
+            }
+            if (logBudget > 0 && logSpent > logBudget) {
+                warnings.push(`Total ${logGroup} exceeded budget by ${formatMoney(logSpent - logBudget)}.`);
+            }
+
+            if (warnings.length > 0) {
+                const banner = document.getElementById('overspendBanner');
+                const bannerText = document.getElementById('overspendBannerText');
+                if (banner && bannerText) {
+                    bannerText.textContent = warnings.join(' ');
+                    banner.classList.remove('hidden');
+                }
+                playOverspendAlarm();
+                showToast(`⚠️ Overspending alert: ${category} is over budget!`, true);
+            }
+        }
+
         // Pay cycle runs from 24th of previous month to 23rd of the cycle month
         function getPayCycleKey(dateStr) {
             if (!dateStr) return appState.selectedCycle;
@@ -549,6 +650,7 @@
             appState.categoryBudgets[logName][category] = num;
             saveState();
             renderDashboard();
+            checkOverspending(logName, category);
         }
 
         function updateSavingTarget(category, value) {
@@ -559,8 +661,38 @@
         }
 
         function getTotalBudgetForLog(logName) {
-            const catMap = appState.categoryBudgets[logName] || {};
-            return Object.values(catMap).reduce((sum, v) => sum + (Number(v) || 0), 0);
+            const budgets = appState.categoryBudgets[logName] || {};
+            return Object.values(budgets).reduce((sum, val) => sum + (Number(val) || 0), 0);
+        }
+
+        function checkAllOverspending(playSound = false) {
+            const cycleTxs = appState.transactions.filter(t => getPayCycleKey(t.date) === appState.selectedCycle);
+            const warnings = [];
+
+            ['LOG - FIXED', 'LOG - VARIABLE', 'LOG - CAR'].forEach(logGroup => {
+                const categories = LOG_STRUCTURE[logGroup] || [];
+                categories.forEach(category => {
+                    const catSpent = cycleTxs
+                        .filter(t => t.logGroup === logGroup && t.category === category)
+                        .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+                    const catBudget = Number((appState.categoryBudgets[logGroup] || {})[category]) || 0;
+                    if (catBudget > 0 && catSpent > catBudget) {
+                        warnings.push(`${category} (${logGroup}): terlebih ${formatMoney(catSpent - catBudget)}`);
+                    }
+                });
+            });
+
+            const banner = document.getElementById('overspendBanner');
+            const bannerText = document.getElementById('overspendBannerText');
+            if (banner && bannerText) {
+                if (warnings.length > 0) {
+                    bannerText.textContent = warnings.join(' • ');
+                    banner.classList.remove('hidden');
+                    if (playSound) playOverspendAlarm();
+                } else {
+                    banner.classList.add('hidden');
+                }
+            }
         }
 
         // ============================================================
@@ -604,15 +736,15 @@
             renderWeeklyBarChart(cycleTxs);
             renderLogDonutChart(cycleTxs);
             renderTransactionsTable(cycleTxs);
+            checkAllOverspending(false);
         }
 
         function renderLogBudgets(cycleTxs) {
-            const summaryGrid = document.getElementById('logBudgetGrid');
-            const detailsContainer = document.getElementById('categoryBudgetDetails');
-            if (!summaryGrid || !detailsContainer) return;
+            const container = document.getElementById('logBudgetGrid');
+            const detailContainer = document.getElementById('categoryBudgetDetails');
+            if (!container) return;
 
-            // 1. Render Top Summary Cards (Auto-summed from individual category budgets)
-            summaryGrid.innerHTML = LOG_META.map(meta => {
+            container.innerHTML = LOG_META.map(meta => {
                 const spent = cycleTxs
                     .filter(t => t.logGroup === meta.logName)
                     .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
@@ -622,91 +754,84 @@
                 const isOver = budget > 0 && spent > budget && meta.logName !== 'LOG - SAVING';
 
                 return `
-                    <div class="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 flex flex-col justify-between gap-2.5">
+                    <div class="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 flex flex-col justify-between gap-3">
                         <div class="flex items-center justify-between gap-2">
                             <div class="flex items-center gap-2 min-w-0">
                                 <span class="text-base">${meta.icon}</span>
                                 <span class="text-xs font-extrabold text-slate-800 truncate">${meta.logName}</span>
                             </div>
-                            <span class="min-w-[48px] text-center px-2 py-0.5 rounded-full text-[11px] font-bold ${isOver ? 'bg-rose-100 text-rose-700' : meta.badgeClass}">${pct}%</span>
+                            <span class="min-w-[54px] text-center px-2 py-0.5 rounded-full text-[11px] font-bold ${isOver ? 'bg-rose-100 text-rose-700' : meta.badgeClass}">${pct}%</span>
                         </div>
                         <div>
                             <div class="text-lg font-extrabold text-slate-900">${formatMoney(spent)}</div>
-                            <div class="text-[11px] text-slate-500 font-medium">Total Budget: <span class="font-bold text-slate-700">${formatMoney(budget)}</span></div>
                             <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden mt-2">
                                 <div class="h-full rounded-full transition-all duration-300 ${isOver ? meta.overColor : meta.barColor}" style="width: ${barWidth}%"></div>
                             </div>
                         </div>
+                        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+                            <span class="text-[11px] font-semibold text-slate-500">Auto-Sum Budget:</span>
+                            <span class="text-xs font-extrabold text-slate-800">${formatMoney(budget)}</span>
+                        </div>
                     </div>
                 `;
             }).join('');
 
-            // 2. Render Detailed Separate Category Budgets for EACH Log Sheet
-            detailsContainer.innerHTML = LOG_META.map(meta => {
-                const categories = LOG_STRUCTURE[meta.logName] || [];
-                const totalBudget = getTotalBudgetForLog(meta.logName);
+            if (detailContainer) {
+                detailContainer.innerHTML = LOG_META.map(meta => {
+                    const categories = LOG_STRUCTURE[meta.logName] || [];
+                    const cards = categories.map(cat => {
+                        const spent = cycleTxs
+                            .filter(t => t.logGroup === meta.logName && t.category === cat)
+                            .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+                        const budget = Number((appState.categoryBudgets[meta.logName] || {})[cat]) || 0;
+                        const pct = budget > 0 ? Math.round((spent / budget) * 100) : 0;
+                        const barWidth = Math.min(100, pct);
+                        const isOver = budget > 0 && spent > budget && meta.logName !== 'LOG - SAVING';
+                        const diff = budget - spent;
+                        const icon = CATEGORY_ICONS[cat] || '•';
 
-                const categoryCardsHtml = categories.map(cat => {
-                    const spent = cycleTxs
-                        .filter(t => t.logGroup === meta.logName && t.category === cat)
-                        .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-                    const budget = Number((appState.categoryBudgets[meta.logName] || {})[cat]) || 0;
-                    const pct = budget > 0 ? Math.round((spent / budget) * 100) : 0;
-                    const barWidth = Math.min(100, pct);
-                    const isOver = budget > 0 && spent > budget && meta.logName !== 'LOG - SAVING';
-                    const remaining = budget - spent;
-                    const icon = CATEGORY_ICONS[cat] || '•';
+                        return `
+                            <div class="rounded-2xl border ${isOver ? 'border-rose-300 bg-rose-50/40' : 'border-slate-200/80 bg-white'} p-3.5 flex flex-col justify-between gap-2.5 shadow-sm">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        <span class="text-sm">${icon}</span>
+                                        <span class="text-xs font-bold text-slate-800 truncate">${cat}</span>
+                                    </div>
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${isOver ? 'bg-rose-100 text-rose-700' : meta.badgeClass}">${pct}%</span>
+                                </div>
+                                <div>
+                                    <div class="flex items-baseline justify-between">
+                                        <span class="text-sm font-extrabold text-slate-900">${formatMoney(spent)}</span>
+                                        <span class="text-[10px] font-semibold ${isOver ? 'text-rose-600' : 'text-slate-400'}">
+                                            ${isOver ? `Over ${formatMoney(Math.abs(diff))}` : `Left ${formatMoney(diff)}`}
+                                        </span>
+                                    </div>
+                                    <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
+                                        <div class="h-full rounded-full transition-all duration-300 ${isOver ? meta.overColor : meta.barColor}" style="width: ${barWidth}%"></div>
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                    <label class="text-[10px] font-semibold text-slate-500 whitespace-nowrap">Bajet (${appState.currency}):</label>
+                                    <input type="number" step="10" min="0" value="${budget}" onchange="updateCategoryBudget('${meta.logName}', '${cat}', this.value)"
+                                        class="w-full max-w-[90px] px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-right text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
 
                     return `
-                        <div class="rounded-xl border border-slate-200/80 bg-white p-3 flex flex-col justify-between gap-2 shadow-sm">
-                            <div class="flex items-center justify-between gap-1.5">
-                                <div class="flex items-center gap-1.5 min-w-0">
-                                    <span class="text-sm">${icon}</span>
-                                    <span class="text-xs font-bold text-slate-800 truncate">${cat}</span>
-                                </div>
-                                <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${isOver ? 'bg-rose-100 text-rose-700' : meta.badgeClass}">${pct}%</span>
+                        <div class="space-y-2.5">
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm">${meta.icon}</span>
+                                <h3 class="text-xs font-extrabold text-slate-700 uppercase tracking-wider">${meta.logName} — Category Budgets</h3>
                             </div>
-
-                            <div>
-                                <div class="flex items-baseline justify-between gap-1">
-                                    <span class="text-xs font-extrabold text-slate-900">${formatMoney(spent)}</span>
-                                    <span class="text-[10px] font-semibold ${remaining < 0 && meta.logName !== 'LOG - SAVING' ? 'text-rose-600' : 'text-slate-400'}">
-                                        ${meta.logName === 'LOG - SAVING' ? `Target` : (remaining >= 0 ? `Baki ${formatMoney(remaining)}` : `Lebih ${formatMoney(Math.abs(remaining))}`)}
-                                    </span>
-                                </div>
-                                <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
-                                    <div class="h-full rounded-full transition-all duration-300 ${isOver ? meta.overColor : meta.barColor}" style="width: ${barWidth}%"></div>
-                                </div>
-                            </div>
-
-                            <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
-                                <label class="text-[10px] font-semibold text-slate-500 whitespace-nowrap">Bajet (${appState.currency}):</label>
-                                <input type="number" step="10" min="0" value="${budget}"
-                                    onchange="updateCategoryBudget('${meta.logName}', '${cat}', this.value)"
-                                    class="w-full max-w-[90px] px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-right text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                ${cards}
                             </div>
                         </div>
                     `;
                 }).join('');
-
-                return `
-                    <div class="rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-3">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div class="flex items-center gap-2">
-                                <span class="text-base">${meta.icon}</span>
-                                <h3 class="text-xs font-extrabold text-slate-900 uppercase tracking-wide">${meta.logName}</h3>
-                                <span class="text-[11px] font-semibold text-slate-400">(${categories.length} kategori)</span>
-                            </div>
-                            <span class="text-[11px] font-bold text-slate-600 bg-white border border-slate-200 px-2.5 py-1 rounded-full">
-                                Jumlah Bajet: ${formatMoney(totalBudget)}
-                            </span>
-                        </div>
-                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                            ${categoryCardsHtml}
-                        </div>
-                    </div>
-                `;
-            }).join('');
+            }
         }
 
         function renderSavingTargets() {
@@ -1001,6 +1126,16 @@
                 });
             }
 
+            // Alarm toggle button
+            updateAlarmToggleUI();
+            document.getElementById('alarmToggleBtn')?.addEventListener('click', () => {
+                appState.alarmEnabled = !appState.alarmEnabled;
+                saveState();
+                updateAlarmToggleUI();
+                showToast(appState.alarmEnabled ? 'Overspending alarm enabled.' : 'Overspending alarm muted.');
+                if (appState.alarmEnabled) playOverspendAlarm();
+            });
+
             document.getElementById('quickLogGroup')?.addEventListener('change', () => {
                 populateCategoryDropdown('quickLogGroup', 'quickCategory');
             });
@@ -1036,6 +1171,7 @@
                 document.getElementById('quickDescription').value = '';
                 document.getElementById('quickAmount').value = '';
                 showToast(`Added ${formatMoney(amount)} to ${logGroup} (${category})`);
+                checkOverspending(logGroup, category);
             });
 
             // Log Tabs
