@@ -158,22 +158,22 @@
             </div>
         </section>
 
-        <!-- 10% Perpuluhan (Tithe) Auto-Calculator Banner -->
+        <!-- 10% Tithe Auto-Calculator Banner -->
         <section id="titheBanner" class="bg-gradient-to-r from-indigo-50 to-purple-50 rounded-2xl border border-indigo-200/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-sm">
             <div class="flex items-start sm:items-center gap-3">
                 <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-lg shrink-0">🙏</div>
                 <div>
-                    <div class="text-xs font-extrabold text-indigo-900 uppercase tracking-wide">Perpuluhan (10% daripada Gaji)</div>
-                    <p id="titheSummaryText" class="text-xs text-indigo-700 mt-0.5">Rekodkan <strong>Salary</strong> di bawah <strong>INCOME</strong> untuk mengira 10% perpuluhan secara automatik.</p>
+                    <div class="text-xs font-extrabold text-indigo-900 uppercase tracking-wide">Tithe / Perpuluhan (10% of Salary)</div>
+                    <p id="titheSummaryText" class="text-xs text-indigo-700 mt-0.5">Record <strong>Salary</strong> under <strong>INCOME</strong> to calculate your 10% tithe automatically.</p>
                 </div>
             </div>
             <div class="flex items-center gap-3 shrink-0">
                 <div class="text-right">
-                    <div class="text-[10px] font-bold text-indigo-500 uppercase">Sasaran 10%</div>
+                    <div class="text-[10px] font-bold text-indigo-500 uppercase">10% Target</div>
                     <div id="titheTargetAmount" class="text-base font-extrabold text-indigo-900">RM 0.00</div>
                 </div>
                 <button id="quickRecordTitheBtn" type="button" onclick="quickRecordTithe()" class="hidden px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition active:scale-95">
-                    + Rekod Baki
+                    + Record Balance
                 </button>
             </div>
         </section>
@@ -254,7 +254,7 @@
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
                     <h2 class="text-base font-extrabold text-slate-900">Monthly Log Budgets</h2>
-                    <p class="text-xs text-slate-500">Tetapkan bajet berasingan untuk setiap kategori di bawah <strong>LOG - VARIABLE</strong>, <strong>LOG - FIXED</strong>, <strong>LOG - CAR</strong>, dan <strong>LOG - SAVING</strong>. Jumlah setiap log dikira secara automatik.</p>
+                    <p class="text-xs text-slate-500">Set separate budgets for each category under <strong>LOG - VARIABLE</strong>, <strong>LOG - FIXED</strong>, <strong>LOG - CAR</strong>, and <strong>LOG - SAVING</strong>. Each log total is calculated automatically.</p>
                 </div>
             </div>
             <!-- Summary Cards per Log Sheet (Auto-summed from categories) -->
@@ -769,7 +769,7 @@
                         .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
                     const catBudget = Number((appState.categoryBudgets[logGroup] || {})[category]) || 0;
                     if (catBudget > 0 && catSpent > catBudget) {
-                        warnings.push(`${category} (${logGroup}): terlebih ${formatMoney(catSpent - catBudget)}`);
+                        warnings.push(`${category} (${logGroup}): over by ${formatMoney(catSpent - catBudget)}`);
                     }
                 });
             });
@@ -851,13 +851,13 @@
             targetEl.textContent = formatMoney(titheTarget);
 
             if (salaryTotal <= 0) {
-                textEl.innerHTML = 'Rekodkan <strong>Salary</strong> di bawah <strong>INCOME</strong> untuk mengira 10% perpuluhan secara automatik.';
+                textEl.innerHTML = 'Record <strong>Salary</strong> under <strong>INCOME</strong> to calculate your 10% tithe automatically.';
                 btnEl.classList.add('hidden');
             } else if (remaining <= 0) {
-                textEl.innerHTML = `✅ Sudah selesai! Gaji: <strong>${formatMoney(salaryTotal)}</strong> • Sudah dibayar: <strong>${formatMoney(tithePaid)}</strong>`;
+                textEl.innerHTML = `✅ Completed! Salary: <strong>${formatMoney(salaryTotal)}</strong> • Paid: <strong>${formatMoney(tithePaid)}</strong>`;
                 btnEl.classList.add('hidden');
             } else {
-                textEl.innerHTML = `Gaji: <strong>${formatMoney(salaryTotal)}</strong> • Sudah dibayar: <strong>${formatMoney(tithePaid)}</strong> • Baki: <strong class="text-rose-600">${formatMoney(remaining)}</strong>`;
+                textEl.innerHTML = `Salary: <strong>${formatMoney(salaryTotal)}</strong> • Paid: <strong>${formatMoney(tithePaid)}</strong> • Remaining: <strong class="text-rose-600">${formatMoney(remaining)}</strong>`;
                 btnEl.classList.remove('hidden');
             }
         }
@@ -886,7 +886,7 @@
 
             saveState();
             renderDashboard();
-            showToast(`Berjaya merekodkan ${formatMoney(remaining)} ke Perpuluhan.`);
+            showToast(`Recorded ${formatMoney(remaining)} to Perpuluhan.`);
         }
 
         function renderLogBudgets(cycleTxs) {
@@ -961,7 +961,7 @@
                                     </div>
                                 </div>
                                 <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                                    <label class="text-[10px] font-semibold text-slate-500 whitespace-nowrap">Bajet (${appState.currency}):</label>
+                                    <label class="text-[10px] font-semibold text-slate-500 whitespace-nowrap">Budget (${appState.currency}):</label>
                                     <input type="number" step="10" min="0" value="${budget}" onchange="updateCategoryBudget('${meta.logName}', '${cat}', this.value)"
                                         class="w-full max-w-[90px] px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-right text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                                 </div>
