@@ -12,8 +12,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <!-- D3.js for Charts -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
-    <!-- SheetJS for Excel Import / Export -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- SheetJS with Styling for Colored Excel Export -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
     <style>
         body {
             font-family: 'Inter', sans-serif;
@@ -49,25 +49,11 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-                <!-- Pay Cycle Input (Type custom or pick from datalist) -->
-                <div class="flex items-center gap-1.5">
-                    <input id="monthSelector" list="payCycleSuggestions" type="text" aria-label="Pay Cycle"
-                        placeholder="e.g. 24 Nov - 23 Dec 2026"
-                        class="w-56 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                    <datalist id="payCycleSuggestions">
-                        <option value="2026-01">Jan Cycle (24 Dec - 23 Jan 2026)</option>
-                        <option value="2026-02">Feb Cycle (24 Jan - 23 Feb 2026)</option>
-                        <option value="2026-03">Mar Cycle (24 Feb - 23 Mar 2026)</option>
-                        <option value="2026-04">Apr Cycle (24 Mar - 23 Apr 2026)</option>
-                        <option value="2026-05">May Cycle (24 Apr - 23 May 2026)</option>
-                        <option value="2026-06">Jun Cycle (24 May - 23 Jun 2026)</option>
-                        <option value="2026-07">Jul Cycle (24 Jun - 23 Jul 2026)</option>
-                        <option value="2026-08">Aug Cycle (24 Jul - 23 Aug 2026)</option>
-                        <option value="2026-09">Sep Cycle (24 Aug - 23 Sep 2026)</option>
-                        <option value="2026-10">Oct Cycle (24 Sep - 23 Oct 2026)</option>
-                        <option value="2026-11">Nov Cycle (24 Oct - 23 Nov 2026)</option>
-                        <option value="2026-12">Dec Cycle (24 Nov - 23 Dec 2026)</option>
-                    </datalist>
+                <!-- Custom Remark / Label for this Cycle Budget -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <input id="cycleRemarkInput" type="text" aria-label="Budget Remark"
+                        placeholder="Remark (cth: Bajet Dis 2026)"
+                        class="w-56 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/50 text-xs font-medium text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
                 <!-- Currency Selector -->
                 <select id="currencySelector" aria-label="Select Currency" class="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
@@ -461,6 +447,7 @@
         const defaultState = {
             currency: 'RM',
             selectedCycle: '2026-12',
+            cycleRemarks: {},
             activeTab: 'ALL',
             alarmEnabled: true,
             transactions: [],
@@ -531,6 +518,7 @@
                 return {
                     ...defaultState,
                     ...parsed,
+                    cycleRemarks: parsed.cycleRemarks || {},
                     categoryBudgets: mergedCategoryBudgets,
                     savingTargets: { ...defaultState.savingTargets, ...(parsed.savingTargets || {}) },
                     transactions: Array.isArray(parsed.transactions) ? parsed.transactions : []
@@ -1169,8 +1157,20 @@
         }
 
         // ============================================================
-        // 5. EXCEL EXPORT & IMPORT
+        // 5. EXCEL EXPORT & IMPORT (COLORED & ALIGNED)
         // ============================================================
+        function autoFitColumns(rows) {
+            if (!rows || rows.length === 0) return [];
+            const keys = Object.keys(rows[0]);
+            return keys.map(key => {
+                const maxLen = Math.max(
+                    key.length,
+                    ...rows.map(r => (r[key] !== null && r[key] !== undefined ? String(r[key]).length : 0))
+                );
+                return { wch: Math.min(40, Math.max(12, maxLen + 4)) };
+            });
+        }
+
         function exportToExcel() {
             if (typeof XLSX === 'undefined') {
                 showToast('Excel library not loaded yet.', true);
@@ -1178,22 +1178,283 @@
             }
             try {
                 const wb = XLSX.utils.book_new();
-                Object.keys(LOG_STRUCTURE).forEach(logName => {
-                    const rows = appState.transactions
-                        .filter(t => t.logGroup === logName)
-                        .map(t => ({
-                            Date: t.date,
-                            Category: t.category,
-                            Note: t.description,
-                            Amount: Number(t.amount) || 0,
-                            PayCycle: getPayCycleKey(t.date)
-                        }));
-                    const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Date: '', Category: '', Note: '', Amount: 0, PayCycle: appState.selectedCycle }]);
-                    const safeSheetName = logName.replace(/[^A-Za-z0-9 -]/g, '').slice(0, 31);
-                    XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+                const allTxs = [...appState.transactions].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+                const cycleTxs = allTxs.filter(t => getPayCycleKey(t.date) === appState.selectedCycle);
+                const cycleRemark = (appState.cycleRemarks || {})[appState.selectedCycle] || '-';
+
+                // Helper to create nicely aligned & COLORED sheet with column widths
+                const appendAlignedSheet = (rows, sheetName, headerHex = '0F766E') => {
+                    const ws = XLSX.utils.json_to_sheet(rows);
+                    ws['!cols'] = autoFitColumns(rows);
+
+                    if (ws['!ref']) {
+                        const range = XLSX.utils.decode_range(ws['!ref']);
+                        const thinBorder = {
+                            top: { style: 'thin', color: { rgb: 'E2E8F0' } },
+                            bottom: { style: 'thin', color: { rgb: 'E2E8F0' } },
+                            left: { style: 'thin', color: { rgb: 'E2E8F0' } },
+                            right: { style: 'thin', color: { rgb: 'E2E8F0' } }
+                        };
+
+                        for (let R = range.s.r; R <= range.e.r; R++) {
+                            // Check if this row is a TOTAL row
+                            let isTotalRow = false;
+                            for (let C = range.s.c; C <= range.e.c; C++) {
+                                const checkCell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+                                if (checkCell && String(checkCell.v).trim().toUpperCase() === 'TOTAL') {
+                                    isTotalRow = true;
+                                    break;
+                                }
+                            }
+
+                            for (let C = range.s.c; C <= range.e.c; C++) {
+                                const cellAddr = XLSX.utils.encode_cell({ r: R, c: C });
+                                const cell = ws[cellAddr];
+                                if (!cell) continue;
+
+                                const isHeader = R === 0;
+                                const isEvenRow = R % 2 === 0;
+                                const isNum = typeof cell.v === 'number';
+                                const isNeg = isNum && cell.v < 0;
+
+                                if (isHeader) {
+                                    cell.s = {
+                                        font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: 'FFFFFF' } },
+                                        fill: { fgColor: { rgb: headerHex } },
+                                        alignment: { vertical: 'center', horizontal: 'center' },
+                                        border: thinBorder
+                                    };
+                                } else if (isTotalRow) {
+                                    cell.s = {
+                                        font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: '0F172A' } },
+                                        fill: { fgColor: { rgb: 'FEF3C7' } },
+                                        alignment: { vertical: 'center', horizontal: isNum ? 'right' : 'left' },
+                                        border: {
+                                            top: { style: 'medium', color: { rgb: 'F59E0B' } },
+                                            bottom: { style: 'double', color: { rgb: 'F59E0B' } },
+                                            left: thinBorder.left,
+                                            right: thinBorder.right
+                                        }
+                                    };
+                                } else {
+                                    cell.s = {
+                                        font: {
+                                            name: 'Calibri',
+                                            sz: 10,
+                                            bold: C === 0,
+                                            color: { rgb: isNeg ? 'DC2626' : '1E293B' }
+                                        },
+                                        fill: { fgColor: { rgb: isEvenRow ? 'F8FAFC' : 'FFFFFF' } },
+                                        alignment: { vertical: 'center', horizontal: isNum ? 'right' : 'left' },
+                                        border: thinBorder
+                                    };
+                                }
+                            }
+                        }
+                    }
+
+                    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+                };
+
+                // ------------------------------------------------------------
+                // Sheet 1: SUMMARY (KPI Overview + Tithe + Cycle Breakdown)
+                // ------------------------------------------------------------
+                const calcTotals = (txs) => {
+                    const income = txs.filter(t => t.logGroup === 'INCOME').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                    const expense = txs.filter(t => ['LOG - FIXED', 'LOG - VARIABLE', 'LOG - CAR'].includes(t.logGroup)).reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                    const saving = txs.filter(t => t.logGroup === 'LOG - SAVING').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                    const salary = txs.filter(t => t.logGroup === 'INCOME' && t.category === 'Salary').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                    const titheTarget = salary * 0.10;
+                    const tithePaid = txs.filter(t => t.logGroup === 'LOG - FIXED' && t.category === 'Tithe').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                    return { income, expense, saving, net: income - expense - saving, salary, titheTarget, tithePaid, titheRemaining: Math.max(0, titheTarget - tithePaid) };
+                };
+
+                const cur = calcTotals(cycleTxs);
+                const all = calcTotals(allTxs);
+
+                const summaryRows = [
+                    { Metric: 'Selected Pay Cycle', CurrentCycle: appState.selectedCycle, AllTime: 'All Cycles' },
+                    { Metric: 'Budget Remark / Label', CurrentCycle: cycleRemark, AllTime: '-' },
+                    { Metric: 'Currency', CurrentCycle: appState.currency, AllTime: appState.currency },
+                    { Metric: 'Total Inflow', CurrentCycle: Number(cur.income.toFixed(2)), AllTime: Number(all.income.toFixed(2)) },
+                    { Metric: 'Total Outflow (Fixed + Variable + Car)', CurrentCycle: Number(cur.expense.toFixed(2)), AllTime: Number(all.expense.toFixed(2)) },
+                    { Metric: 'Total Saved (LOG - SAVING)', CurrentCycle: Number(cur.saving.toFixed(2)), AllTime: Number(all.saving.toFixed(2)) },
+                    { Metric: 'Net Balance (Inflow - Outflow - Saving)', CurrentCycle: Number(cur.net.toFixed(2)), AllTime: Number(all.net.toFixed(2)) },
+                    { Metric: 'Salary (INCOME)', CurrentCycle: Number(cur.salary.toFixed(2)), AllTime: Number(all.salary.toFixed(2)) },
+                    { Metric: 'Tithe 10% Target', CurrentCycle: Number(cur.titheTarget.toFixed(2)), AllTime: Number(all.titheTarget.toFixed(2)) },
+                    { Metric: 'Tithe Paid', CurrentCycle: Number(cur.tithePaid.toFixed(2)), AllTime: Number(all.tithePaid.toFixed(2)) },
+                    { Metric: 'Tithe Remaining', CurrentCycle: Number(cur.titheRemaining.toFixed(2)), AllTime: Number(all.titheRemaining.toFixed(2)) }
+                ];
+                appendAlignedSheet(summaryRows, 'SUMMARY', '0F172A');
+
+                // ------------------------------------------------------------
+                // Sheet 2: ALL TRANSACTIONS (Every entry across all logs)
+                // ------------------------------------------------------------
+                const allTxRows = allTxs.length > 0
+                    ? allTxs.map(t => ({
+                        Date: t.date || '',
+                        PayCycle: getPayCycleKey(t.date),
+                        BudgetRemark: (appState.cycleRemarks || {})[getPayCycleKey(t.date)] || '-',
+                        Week: getWeekBucket(t.date),
+                        LogSheet: t.logGroup || '',
+                        Category: t.category || '',
+                        Note: t.description || '',
+                        Amount: Number(t.amount) || 0,
+                        Currency: appState.currency
+                    }))
+                    : [{ Date: '', PayCycle: appState.selectedCycle, BudgetRemark: cycleRemark, Week: '', LogSheet: '', Category: '', Note: 'No transactions yet', Amount: 0, Currency: appState.currency }];
+                appendAlignedSheet(allTxRows, 'ALL TRANSACTIONS', '0F766E');
+
+                // ------------------------------------------------------------
+                // Sheet 3: BUDGETS (All category budgets + spent + remaining)
+                // ------------------------------------------------------------
+                const budgetRows = [];
+                let totalMonthlyBudget = 0;
+                let totalSpentCycle = 0;
+                let totalSpentAll = 0;
+
+                LOG_META.forEach(meta => {
+                    const categories = LOG_STRUCTURE[meta.logName] || [];
+                    categories.forEach(cat => {
+                        const budget = Number((appState.categoryBudgets[meta.logName] || {})[cat]) || 0;
+                        const spentCycle = cycleTxs
+                            .filter(t => t.logGroup === meta.logName && t.category === cat)
+                            .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                        const spentAll = allTxs
+                            .filter(t => t.logGroup === meta.logName && t.category === cat)
+                            .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                        const remaining = budget - spentCycle;
+                        const pct = budget > 0 ? Math.round((spentCycle / budget) * 100) : 0;
+
+                        totalMonthlyBudget += budget;
+                        totalSpentCycle += spentCycle;
+                        totalSpentAll += spentAll;
+
+                        budgetRows.push({
+                            LogSheet: meta.logName,
+                            Category: cat,
+                            MonthlyBudget: budget,
+                            SpentCurrentCycle: Number(spentCycle.toFixed(2)),
+                            RemainingCurrentCycle: Number(remaining.toFixed(2)),
+                            PercentUsed: `${pct}%`,
+                            SpentAllTime: Number(spentAll.toFixed(2)),
+                            Currency: appState.currency
+                        });
+                    });
                 });
-                XLSX.writeFile(wb, `FlowTrack_${appState.selectedCycle}.xlsx`);
-                showToast(`Exported FlowTrack_${appState.selectedCycle}.xlsx`);
+
+                budgetRows.push({
+                    LogSheet: 'TOTAL',
+                    Category: '-',
+                    MonthlyBudget: Number(totalMonthlyBudget.toFixed(2)),
+                    SpentCurrentCycle: Number(totalSpentCycle.toFixed(2)),
+                    RemainingCurrentCycle: Number((totalMonthlyBudget - totalSpentCycle).toFixed(2)),
+                    PercentUsed: totalMonthlyBudget > 0 ? `${Math.round((totalSpentCycle / totalMonthlyBudget) * 100)}%` : '0%',
+                    SpentAllTime: Number(totalSpentAll.toFixed(2)),
+                    Currency: appState.currency
+                });
+                appendAlignedSheet(budgetRows, 'BUDGETS', 'D97706');
+
+                // ------------------------------------------------------------
+                // Sheet 4: SAVING TARGETS (Cumulative goals & progress)
+                // ------------------------------------------------------------
+                let totalTarget = 0;
+                let totalSavedCycle = 0;
+                let totalSavedAll = 0;
+
+                const savingRows = SAVING_META.map(meta => {
+                    const target = Number(appState.savingTargets[meta.category]) || 0;
+                    const savedAll = allTxs
+                        .filter(t => t.logGroup === 'LOG - SAVING' && t.category === meta.category)
+                        .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                    const savedCycle = cycleTxs
+                        .filter(t => t.logGroup === 'LOG - SAVING' && t.category === meta.category)
+                        .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                    const remaining = Math.max(0, target - savedAll);
+                    const pct = target > 0 ? Math.round((savedAll / target) * 100) : 0;
+
+                    totalTarget += target;
+                    totalSavedCycle += savedCycle;
+                    totalSavedAll += savedAll;
+
+                    return {
+                        Goal: meta.label,
+                        Category: meta.category,
+                        TargetAmount: target,
+                        SavedCurrentCycle: Number(savedCycle.toFixed(2)),
+                        SavedAllTime: Number(savedAll.toFixed(2)),
+                        RemainingToTarget: Number(remaining.toFixed(2)),
+                        Progress: `${pct}%`,
+                        Currency: appState.currency
+                    };
+                });
+
+                savingRows.push({
+                    Goal: 'TOTAL',
+                    Category: '-',
+                    TargetAmount: Number(totalTarget.toFixed(2)),
+                    SavedCurrentCycle: Number(totalSavedCycle.toFixed(2)),
+                    SavedAllTime: Number(totalSavedAll.toFixed(2)),
+                    RemainingToTarget: Number(Math.max(0, totalTarget - totalSavedAll).toFixed(2)),
+                    Progress: totalTarget > 0 ? `${Math.round((totalSavedAll / totalTarget) * 100)}%` : '0%',
+                    Currency: appState.currency
+                });
+                appendAlignedSheet(savingRows, 'SAVING TARGETS', '7C3AED');
+
+                // ------------------------------------------------------------
+                // Sheets 5–9: Individual Log Sheets (FIXED, VARIABLE, CAR, SAVING, INCOME)
+                // ------------------------------------------------------------
+                const sheetColorMap = {
+                    'LOG - FIXED': '334155',
+                    'LOG - VARIABLE': 'D97706',
+                    'LOG - CAR': '0284C7',
+                    'LOG - SAVING': '7C3AED',
+                    'INCOME': '059669'
+                };
+                Object.keys(LOG_STRUCTURE).forEach(logName => {
+                    const logTxs = allTxs.filter(t => t.logGroup === logName);
+                    const logTotal = logTxs.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+
+                    const rows = logTxs.map(t => ({
+                        Date: t.date || '',
+                        PayCycle: getPayCycleKey(t.date),
+                        BudgetRemark: (appState.cycleRemarks || {})[getPayCycleKey(t.date)] || '-',
+                        Category: t.category || '',
+                        Note: t.description || '',
+                        Amount: Number(t.amount) || 0,
+                        Currency: appState.currency
+                    }));
+
+                    if (rows.length > 0) {
+                        rows.push({
+                            Date: '',
+                            PayCycle: '',
+                            BudgetRemark: '',
+                            Category: 'TOTAL',
+                            Note: '',
+                            Amount: Number(logTotal.toFixed(2)),
+                            Currency: appState.currency
+                        });
+                    } else {
+                        rows.push({
+                            Date: '',
+                            PayCycle: appState.selectedCycle,
+                            BudgetRemark: cycleRemark,
+                            Category: '',
+                            Note: 'No records yet',
+                            Amount: 0,
+                            Currency: appState.currency
+                        });
+                    }
+
+                    const safeSheetName = logName.replace(/[^A-Za-z0-9 -]/g, '').slice(0, 31);
+                    appendAlignedSheet(rows, safeSheetName, sheetColorMap[logName] || '0F766E');
+                });
+
+                const safeRemark = cycleRemark !== '-' ? `_${cycleRemark.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20)}` : '';
+                const fileName = `FlowTrack_${appState.selectedCycle}${safeRemark}.xlsx`;
+                XLSX.writeFile(wb, fileName);
+                showToast(`Exported aligned data to ${fileName}`);
             } catch (err) {
                 console.error(err);
                 showToast('Failed to export Excel file.', true);
@@ -1212,6 +1473,11 @@
 
                     wb.SheetNames.forEach(sheetName => {
                         const upper = sheetName.toUpperCase();
+                        // Skip summary/metadata sheets when importing back
+                        if (upper.includes('SUMMARY') || upper.includes('ALL TRANSACTIONS') || upper.includes('BUDGET') || upper.includes('TARGET')) {
+                            return;
+                        }
+
                         let logGroup = 'LOG - VARIABLE';
                         if (upper.includes('FIXED')) logGroup = 'LOG - FIXED';
                         else if (upper.includes('CAR')) logGroup = 'LOG - CAR';
@@ -1262,13 +1528,19 @@
             populateCategoryDropdown('quickLogGroup', 'quickCategory');
 
             // Restore selectors
-            const monthSelector = document.getElementById('monthSelector');
-            if (monthSelector) {
-                monthSelector.value = appState.selectedCycle;
-                monthSelector.addEventListener('change', (e) => {
-                    appState.selectedCycle = e.target.value;
+            const cycleRemarkInput = document.getElementById('cycleRemarkInput');
+
+            const syncCycleRemarkUI = () => {
+                if (!cycleRemarkInput) return;
+                cycleRemarkInput.value = (appState.cycleRemarks || {})[appState.selectedCycle] || '';
+            };
+
+            if (cycleRemarkInput) {
+                syncCycleRemarkUI();
+                cycleRemarkInput.addEventListener('input', (e) => {
+                    if (!appState.cycleRemarks) appState.cycleRemarks = {};
+                    appState.cycleRemarks[appState.selectedCycle] = e.target.value;
                     saveState();
-                    renderDashboard();
                 });
             }
 
@@ -1320,7 +1592,7 @@
 
                 // Jump to the transaction's pay cycle automatically
                 appState.selectedCycle = getPayCycleKey(date);
-                if (monthSelector) monthSelector.value = appState.selectedCycle;
+                syncCycleRemarkUI();
 
                 saveState();
                 renderDashboard();
@@ -1390,7 +1662,7 @@
                 tx.date = newDate;
 
                 appState.selectedCycle = getPayCycleKey(newDate);
-                if (monthSelector) monthSelector.value = appState.selectedCycle;
+                syncCycleRemarkUI();
 
                 saveState();
                 closeEditModal();
